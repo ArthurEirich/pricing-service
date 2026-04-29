@@ -1,0 +1,17 @@
+package dev.arthureirich.pricing.pricingservice;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.cache.annotation.EnableCaching;
+import org.springframework.scheduling.annotation.EnableScheduling;
+
+@SpringBootApplication
+@EnableCaching
+@EnableScheduling
+public class PricingServiceApplication {
+
+	static void main(String[] args) {
+		SpringApplication.run(PricingServiceApplication.class, args);
+	}
+
+}

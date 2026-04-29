@@ -1,0 +1,21 @@
+spring:
+  cache:
+    type: caffeine
+    caffeine:
+      spec: maximumSize=500,expireAfterWrite=10s
+  cloud:
+    aws:
+      region:
+        static: eu-central-1
+      credentials:
+        access-key: dummy
+        secret-key: dummy
+      sqs:
+        endpoint: http://localhost:4566   # LocalStack später
+
+  application:
+    name: pricing-service
+
+pricing:
+  feed:
+    poll-interval-ms: 5000

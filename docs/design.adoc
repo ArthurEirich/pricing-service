@@ -1,0 +1,332 @@
+= AWS Pricing Service – Design & Kontext
+Arthur Eirich
+:toc: left
+:toclevels: 3
+:icons: font
+:source-highlighter: highlight.js
+
+== Ziel
+
+Einen Pricing-ähnlichen Service bauen der fiktive Finanzprodukt-Preisanfragen entgegennimmt, asynchron verarbeitet und das Ergebnis speichert.
+Fokus auf *High Load / High Availability* Prinzipien — als Lernprojekt und für Bewerbungsgespräche.
+
+=== Projektbeschreibung (3 Sätze)
+
+Ein Pricing-Service der Preisanfragen für fiktive Finanzprodukte entgegennimmt, asynchron verarbeitet und das Ergebnis speichert.
+Hohe Verfügbarkeit durch horizontale Skalierbarkeit, Caching und Fehlertoleranz.
+Deployed auf AWS Free Tier.
+
+=== Interview-Satz (auswendig lernen!)
+
+[quote]
+Ich habe einen Pricing-ähnlichen Service gebaut, Infrastruktur komplett als Terraform-Code definiert, und Idempotenz unter simulierter Last getestet sowie DLQ-Verhalten verifiziert.
+
+---
+
+== Tech Stack
+
+[cols="1,3", options="header"]
+|===
+| Technologie | Begründung
+
+| Java 21 + Spring Boot 3
+| Produktions-Stack, Virtual Threads für hohe Parallelität
+
+| AWS SQS
+| Asynchrone Event-Verarbeitung. *Bewusst statt Kafka* — gleiche Konzepte, einfacher, Free Tier kompatibel
+
+| AWS DynamoDB
+| Persistenz. Skaliert von Haus aus horizontal, kein Schema-Management
+
+| AWS SNS
+| Benachrichtigungen nach erfolgreicher Verarbeitung
+
+| AWS CloudWatch
+| Metriken, Logs, Alerting — Probleme sehen bevor Nutzer sie merken
+
+| Caffeine Cache
+| In-Memory Caching vor DynamoDB. Bewusst statt ElastiCache — Free Tier, Konzept gleich
+
+| Resilience4j
+| Circuit Breaker, Retry, Fallback — verhindert Cascading Failures
+
+| Terraform
+| Infrastruktur als Code. Kein manuelles Console-Klicken. Reproduzierbar, versionierbar
+
+| k6
+| Load Testing. Bombardiert REST-Endpoint mit hunderten parallelen Requests
+
+| Docker + docker-compose
+| Lokale Entwicklung
+|===
+
+=== Warum SQS statt Kafka?
+
+* Free Tier kompatibel — kein MSK-Cluster nötig
+* Einfacher Setup — kein Broker-Management
+* *Konzepte sind identisch*: At-Least-Once Delivery, Consumer Groups, DLQ
+* Im Interview erklärbar: „Kafka und SQS lösen das gleiche Problem. Ich habe SQS gewählt weil es für ein Pet-Projekt pragmatischer ist."
+
+=== Warum DynamoDB statt PostgreSQL?
+
+* Skaliert automatisch horizontal — kein Capacity Planning
+* Kein Schema — flexibel für iterative Entwicklung
+* AWS-native — passt zur Cloud-Strategie
+* Free Tier: 25GB + 25 WCU/RCU kostenlos
+
+=== Warum Terraform statt manueller Console?
+
+* Infrastruktur versionierbar und reproduzierbar
+* `terraform apply` = alles steht, kein Click-Chaos
+* Zeigt IaC-Verständnis im Interview
+
+---
+
+== Architektur
+
+----
+Client
+  │
+  ▼
+REST-Endpoint (Spring Boot)
+  │  POST /api/pricing-requests
+  │
+  ▼
+SQS Queue (pricing-queue)
+  │
+  ▼
+SQS Consumer (Spring Boot)
+  │
+  ├── Idempotenz-Check (DynamoDB: messageId already processed?)
+  │
+  ├── Caffeine Cache (product data)
+  │
+  ├── Pricing-Logik (fiktive Berechnung)
+  │
+  ├── Resilience4j Circuit Breaker
+  │
+  ├── DynamoDB (Ergebnis speichern)
+  │
+  └── SNS (Benachrichtigung senden)
+
+Fehlerfall:
+SQS → maxReceiveCount=2 → Dead Letter Queue (pricing-dlq)
+----
+
+---
+
+== HA / High Load Prinzipien
+
+=== 1. Idempotenz
+
+*Problem:* SQS garantiert At-Least-Once Delivery — Messages kommen doppelt an.
+
+*Lösung:*
+[source,java]
+----
+// Vor Verarbeitung prüfen ob messageId bereits in DynamoDB existiert
+if (repository.existsByMessageId(messageId)) {
+    log.info("Duplicate message ignored: {}", messageId);
+    return;
+}
+----
+
+*Vermeiden:* Von Anfang an einbauen — nie davon ausgehen dass jede Message genau einmal kommt.
+
+=== 2. Dead Letter Queue (DLQ)
+
+*Problem:* Consumer wirft Exception — Message wird endlos retried.
+
+*Konfiguration:*
+[source,hcl]
+----
+resource "aws_sqs_queue" "pricing_dlq" {
+  name = "pricing-dlq"
+}
+
+resource "aws_sqs_queue" "pricing" {
+  name = "pricing-queue"
+  redrive_policy = jsonencode({
+    deadLetterTargetArn = aws_sqs_queue.pricing_dlq.arn
+    maxReceiveCount     = 2
+  })
+}
+----
+
+*DLQ triggern (zum Testen):* Absichtliche Exception im Consumer werfen.
+
+=== 3. Circuit Breaker (Resilience4j)
+
+*Problem:* DynamoDB temporär nicht erreichbar → alle Threads hängen → Cascading Failure.
+
+*Lösung:*
+----
+CLOSED → (Fehlerrate > Threshold) → OPEN → (nach Wartezeit) → HALF_OPEN → (Test erfolgreich) → CLOSED
+----
+
+[source,java]
+----
+@CircuitBreaker(name = "dynamodb", fallbackMethod = "fallback")
+public PricingResult save(PricingResult result) { ... }
+
+public PricingResult fallback(Exception e) {
+    return PricingResult.cached(); // Fallback-Antwort
+}
+----
+
+=== 4. Caching (Caffeine)
+
+*Problem:* Produktdaten bei jeder Anfrage aus DynamoDB laden = hohe Latenz + Kosten.
+
+*Lösung:* Caffeine Cache mit TTL.
+
+[source,java]
+----
+@Cacheable(value = "products", key = "#productId")
+public Product getProduct(String productId) { ... }
+----
+
+*Wichtig:* Finanzdaten (Preisergebnisse) NICHT cachen — immer frisch aus DB.
+
+=== 5. Structured Logging + Metriken (CloudWatch)
+
+*Ziel:* Probleme sehen bevor Nutzer sie merken.
+
+* Structured JSON Logging → CloudWatch Logs
+* Spring Actuator → CloudWatch Metrics
+* Key Metriken: `pricing.requests.total`, `pricing.dlq.size`, `circuit.breaker.state`
+
+=== 6. Horizontale Skalierbarkeit
+
+*Voraussetzung:* Stateless Design — kein lokaler State im Service.
+
+* Mehrere Service-Instanzen können parallel SQS konsumieren
+* DynamoDB skaliert automatisch mit
+
+---
+
+== High Load Simulation
+
+=== k6 Load Test
+
+[source,javascript]
+----
+import http from 'k6/http';
+import { sleep } from 'k6';
+
+export const options = {
+  vus: 100,        // 100 parallele User
+  duration: '30s',
+};
+
+export default function () {
+  http.post('http://localhost:8080/api/pricing-requests', JSON.stringify({
+    productId: 'PROD-001',
+    quantity: 100,
+    currency: 'CHF'
+  }), { headers: { 'Content-Type': 'application/json' } });
+  sleep(0.1);
+}
+----
+
+=== Doppelte Messages simulieren
+
+[source,bash]
+----
+# VisibilityTimeout auf 0 setzen → SQS schickt Message sofort nochmal
+aws sqs set-queue-attributes \
+  --queue-url <URL> \
+  --attributes VisibilityTimeout=0
+----
+
+=== DLQ triggern
+
+1. `maxReceiveCount=2` in Terraform setzen
+2. Im Consumer eine Exception werfen
+3. Nach 2 Versuchen landet Message in DLQ
+4. CloudWatch Alert auf DLQ-Größe setzen
+
+---
+
+== Terraform Ressourcen Übersicht
+
+[source,hcl]
+----
+# DynamoDB
+resource "aws_dynamodb_table" "pricing_results" { ... }
+
+# SQS DLQ
+resource "aws_sqs_queue" "pricing_dlq" { ... }
+
+# SQS Hauptqueue mit Redrive Policy
+resource "aws_sqs_queue" "pricing" {
+  redrive_policy = { deadLetterTargetArn, maxReceiveCount = 2 }
+}
+
+# SNS Topic
+resource "aws_sns_topic" "pricing_notifications" { ... }
+
+# IAM Role für Spring Boot Service
+resource "aws_iam_role" "pricing_service" { ... }
+----
+
+---
+
+== Unterschiede Normal vs. High Load
+
+[cols="1,2,2", options="header"]
+|===
+| Thema | Normal | High Load / HA
+
+| Skalierung
+| 1 Instanz reicht
+| Horizontal, stateless, Auto Scaling
+
+| DB-Zugriff
+| Direkt, jede Anfrage
+| Caffeine Cache davor, DB nur bei Cache Miss
+
+| Fehler
+| Nutzer bekommt Error
+| Circuit Breaker + Fallback-Antwort
+
+| Doppelte Events
+| Kein Problem
+| Idempotenz zwingend — At-Least-Once Delivery
+
+| Observability
+| Logs anschauen wenn was schiefläuft
+| Metriken + Alerting permanent aktiv
+|===
+
+---
+
+== Nächste Schritte
+
+- [ ] GitHub Repo anlegen
+- [ ] Spring Boot Projekt initialisieren (start.spring.io)
+- [ ] Package-Struktur definieren (Hexagonale Architektur)
+- [ ] AWS Free Tier Account prüfen / konfigurieren
+- [ ] Terraform: DynamoDB + SQS + SNS + IAM definieren
+- [ ] Erstes Entity + DynamoDB Repository
+- [ ] SQS Consumer implementieren
+- [ ] REST-Endpoint der Event auf SQS produziert
+- [ ] Idempotenz implementieren
+- [ ] DLQ konfigurieren und testen
+- [ ] Caffeine Cache einbauen
+- [ ] Circuit Breaker mit Resilience4j
+- [ ] k6 Load Test schreiben
+- [ ] CloudWatch Metriken + Alerting
+
+---
+
+== README.md Gliederung (geplant)
+
+. Was das Projekt macht (3 Sätze)
+. Architektur-Diagramm
+. Warum SQS statt Kafka
+. Warum DynamoDB statt PostgreSQL
+. Warum Terraform statt manueller Console
+. Wie man lokal startet (docker-compose)
+. Wie man High Load simuliert (k6)
+. Wie man DLQ-Verhalten testet
