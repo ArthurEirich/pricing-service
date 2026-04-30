@@ -11,7 +11,7 @@ spring:
         access-key: dummy
         secret-key: dummy
       sqs:
-        endpoint: http://localhost:4566   # LocalStack später
+        endpoint: http://localhost:4566   # LocalStack lokal
 
   application:
     name: pricing-service
@@ -19,3 +19,5 @@ spring:
 pricing:
   feed:
     poll-interval-ms: 5000
+  sqs:
+    queue-name: pricing-queue

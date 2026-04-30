@@ -1,8 +1,8 @@
 package dev.arthureirich.pricing.pricingservice.adapter.out.pricefeed;
 
 import dev.arthureirich.pricing.pricingservice.domain.model.Instrument;
-import dev.arthureirich.pricing.pricingservice.domain.model.Price;
-import dev.arthureirich.pricing.pricingservice.domain.port.out.PriceCachePort;
+import dev.arthureirich.pricing.pricingservice.domain.model.PriceEvent;
+import dev.arthureirich.pricing.pricingservice.domain.port.out.PriceEventPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -12,13 +12,19 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
 import java.util.Random;
+import java.util.UUID;
 
+/**
+ * Simuliert einen externen Preisfeed.
+ * Produziert alle X ms einen PriceEvent pro Instrument und schickt ihn auf SQS.
+ * Der SqsPriceEventConsumer verarbeitet die Events asynchron.
+ */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class PriceFeedPoller {
 
-   private final PriceCachePort priceCachePort;
+   private final PriceEventPort priceEventPort;
    private final Random random = new Random();
 
    private static final List<Instrument> INSTRUMENTS = List.of(
@@ -30,11 +36,15 @@ public class PriceFeedPoller {
 
    @Scheduled(fixedRateString = "${pricing.feed.poll-interval-ms:5000}")
    public void poll() {
-      log.info("Polling price feed...");
+      log.info("Polling price feed — publishing {} events to SQS...", INSTRUMENTS.size());
       INSTRUMENTS.forEach(instrument -> {
-         BigDecimal price = randomPrice();
-         priceCachePort.putPrice(new Price(instrument.symbol(), instrument.currency(), price));
-         log.debug("Updated price: {}_{} = {}", instrument.symbol(), instrument.currency(), price);
+         PriceEvent event = new PriceEvent(
+               UUID.randomUUID().toString(),  // messageId für spätere Idempotenz
+               instrument.symbol(),
+               instrument.currency(),
+               randomPrice()
+         );
+         priceEventPort.publish(event);
       });
    }
 
