@@ -49,7 +49,8 @@ public class PriceFeedPoller {
    }
 
    private BigDecimal randomPrice() {
-      return BigDecimal.valueOf(10 + random.nextDouble() * 1000)
+      return BigDecimal
+            .valueOf(10 + random.nextDouble() * 1000)
             .setScale(2, RoundingMode.HALF_UP);
    }
 }

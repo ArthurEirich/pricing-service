@@ -15,7 +15,8 @@ public class PricingService implements GetPriceUseCase {
 
    @Override
    public Price getPrice(Instrument instrument) {
-      return priceCachePort.getPrice(instrument)
+      return priceCachePort
+            .getPrice(instrument)
             .orElseThrow(() -> new PriceUnavailableException(instrument));
    }
 }

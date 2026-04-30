@@ -21,3 +21,7 @@ pricing:
     poll-interval-ms: 5000
   sqs:
     queue-name: pricing-queue
+  dynamodb:
+    endpoint: http://localhost:4566
+    processed-messages-table: processed-messages
+    pricing-results-table: pricing-results
