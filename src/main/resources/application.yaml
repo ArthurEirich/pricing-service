@@ -1,8 +1,9 @@
 spring:
-  cache:
-    type: caffeine
-    caffeine:
-      spec: maximumSize=500,expireAfterWrite=10s
+  data:
+    redis:
+      host: localhost
+      port: 6379
+
   cloud:
     aws:
       region:
@@ -11,7 +12,7 @@ spring:
         access-key: dummy
         secret-key: dummy
       sqs:
-        endpoint: http://localhost:4566   # LocalStack lokal
+        endpoint: http://localhost:4566
 
   application:
     name: pricing-service
@@ -25,3 +26,40 @@ pricing:
     endpoint: http://localhost:4566
     processed-messages-table: processed-messages
     pricing-results-table: pricing-results
+
+# TTL für Redis Cache (Sekunden)
+cache:
+  redis:
+    ttl-seconds: 60
+
+# Resilience4j Circuit Breaker
+resilience4j:
+  retry:
+    instances:
+      sqs:
+        max-attempts: 4
+        wait-duration: 500ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        retry-exceptions:
+          - org.springframework.messaging.MessagingException
+          - software.amazon.awssdk.core.exception.SdkException
+
+  circuitbreaker:
+    instances:
+      dynamodb:
+        failure-rate-threshold: 50
+        minimum-number-of-calls: 5
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        sliding-window-size: 10
+        sliding-window-type: COUNT_BASED
+        automatic-transition-from-open-to-half-open-enabled: true
+
+  metrics:
+    enabled: true
+
+logging:
+  level:
+    dev.arthureirich: DEBUG
+    io.github.resilience4j: DEBUG

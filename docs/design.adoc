@@ -303,9 +303,9 @@ resource "aws_iam_role" "pricing_service" { ... }
 
 == Nächste Schritte
 
-- [ ] GitHub Repo anlegen
-- [ ] Spring Boot Projekt initialisieren (start.spring.io)
-- [ ] Package-Struktur definieren (Hexagonale Architektur)
+- [x] GitHub Repo anlegen
+- [x] Spring Boot Projekt initialisieren (start.spring.io)
+- [x] Package-Struktur definieren (Hexagonale Architektur)
 - [ ] AWS Free Tier Account prüfen / konfigurieren
 - [ ] Terraform: DynamoDB + SQS + SNS + IAM definieren
 - [ ] Erstes Entity + DynamoDB Repository

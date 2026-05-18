@@ -1,4 +1,4 @@
-package dev.arthureirich.pricing.pricingservice.application.service;
+package dev.arthureirich.pricing.pricingservice.application.exception;
 
 import dev.arthureirich.pricing.pricingservice.domain.model.Instrument;
 
