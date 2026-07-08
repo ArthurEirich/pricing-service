@@ -1,0 +1,38 @@
+1. Consumer Lag
+Was: Consumer verarbeitet Messages langsamer als sie produziert werden — Queue wächst.
+Erkennen: kafka-consumer-groups.sh --describe oder Grafana/Prometheus mit kafka_consumer_lag Metrik.
+Lösen: Mehr Consumer-Instanzen (bis max. Anzahl Partitions), Code optimieren, Batch-Processing.
+Vermeiden: Von Anfang an Lag monitoren, Partitionsanzahl sinnvoll planen.
+
+2. Rebalancing-Probleme
+Was: Consumer-Group rebalanced ständig — kurze Ausfälle, doppelte Verarbeitung.
+Ursache: session.timeout.ms zu kurz, GC-Pausen, langsame Verarbeitung.
+Erkennen: Logs zeigen Revoke/Assign Events, Consumer Lag springt.
+Lösen: max.poll.interval.ms erhöhen, session.timeout.ms anpassen, CooperativeStickyAssignor nutzen.
+Vermeiden: Verarbeitung schnell halten, keine langen Operationen zwischen poll()-Aufrufen.
+
+3. Doppelte Verarbeitung (Duplicate Messages)
+Was: At-Least-Once Delivery — Messages kommen mehrfach an.
+Ursache: Consumer crashed nach Verarbeitung aber vor Commit.
+Erkennen: Business-Logik produziert doppelte Einträge.
+Lösen: Idempotenz — unique Message-ID in DB prüfen bevor verarbeitet wird.
+Vermeiden: Idempotenz von Anfang an einbauen, niemals davon ausgehen dass jede Message genau einmal kommt.
+
+4. Message Ordering verloren
+Was: Nachrichten kommen in falscher Reihenfolge an.
+Ursache: Mehrere Partitionen — Reihenfolge gilt nur innerhalb einer Partition.
+Lösen: Gleichen Partition-Key für zusammengehörige Messages verwenden (z.B. customerId).
+Vermeiden: Von Anfang an Keying-Strategie definieren.
+
+5. Schema-Inkompatibilität (bei Schema Registry)
+Was: Producer sendet neues Schema, Consumer kann nicht deserialisieren — Exception.
+Erkennen: SerializationException in Consumer-Logs.
+Lösen: Schema Registry mit Compatibility Mode (BACKWARD, FORWARD, FULL).
+Vermeiden: Breaking Changes nie ohne Migration, Schema-Evolution planen.
+
+6. Disk Full auf Broker
+Was: Broker läuft voll — Kafka schreibt keine neuen Messages mehr.
+Ursache: retention.ms oder retention.bytes nicht konfiguriert.
+Erkennen: Broker-Logs, CloudWatch/Prometheus Disk-Metriken.
+Lösen: Retention reduzieren, Disk erweitern, Log-Compaction aktivieren.
+Vermeiden: Retention von Anfang an bewusst setzen.
